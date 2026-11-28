@@ -9,6 +9,10 @@ The PulseX code is MIT (see LICENSE). It is built with the following, each under
   llama.cpp with a Hexagon NPU backend. The license text is in `bin/LICENSE-llama.cpp-ggml.txt`.
 - **Dear ImGui** - MIT License, Omar Cornut and contributors. Compiled into `pulsex-image.exe`. The license text is in
   `bin/LICENSE-imgui.txt`.
+- **cpp-httplib** - MIT License, yhirose. Compiled into `flux-api.exe` (the A1111 API). The license text is in
+  `bin/LICENSE-cpp-httplib.txt`.
+- **JSON for Modern C++** (nlohmann/json) - MIT License, Niels Lohmann. Compiled into `flux-api.exe`. The license text
+  is in `bin/LICENSE-nlohmann-json.txt`.
 
 ## Not included
 
@@ -23,4 +27,6 @@ The PulseX code is MIT (see LICENSE). It is built with the following, each under
 
 The table of Swedish words (`bin/flux_cues.tsv`) is PulseX's own, generated from `cues.json` of pulsex-zimage (MIT).
 
-No warranty. Nothing you type or generate leaves the computer: the program makes no network connection.
+No warranty. Nothing you type or generate leaves the computer: the programs make no network connection. The one
+exception you choose yourself is `flux-api.exe` (the A1111 API, off unless switched on): it listens for requests on
+this PC (`127.0.0.1`) - on your network only if started with `--listen` - and connects nowhere itself.

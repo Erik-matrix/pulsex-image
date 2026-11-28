@@ -125,6 +125,7 @@ static int run(int argc, char ** argv) {
         else sent = fluxenrich::enrich(tab, prompt, enrich_mode == "full");
     } else if (enrich_mode != "off") throw std::runtime_error("--enrich takes nouns, full or off");
     if (enrich_only) { printf("%s\n", sent.c_str()); return 0; }
+    NpuTurn npu_turn;      // 11-28: one picture on the NPU at a time (pulsex_make_util.hpp) - shared with zimage-make
     const std::string bin = json_str(js, "bin").empty() ? exe_dir() : cfg(js, base, "bin"), dit = cfg(js, base, "transformer_" + model),
                       enc = cfg(js, base, "encoder_" + model), vq = cfg(js, base, "vae_qnn"), rt = cfg(js, base, "qnn_runtime");
     const std::string wxh = std::to_string(w) + "x" + std::to_string(h);

@@ -59,6 +59,25 @@ static void progress(const std::string & what) {
     fflush(stdout);
 }
 
+// 11-28: one picture on the NPU at a time - flux-make and zimage-make, run by their windows, by flux-api / zimage-api
+// (the A1111 API) or by hand, all take this named mutex before the NPU. The second one waits ("PROGRESS waiting")
+// instead of putting a second picture on the NPU. A holder that dies leaves it abandoned, which Windows hands to the
+// next waiter as owned.
+struct NpuTurn {
+    HANDLE m = nullptr;
+    NpuTurn() {
+        m = CreateMutexW(nullptr, FALSE, L"Local\\PulseX_picture_npu");
+        if (m && WaitForSingleObject(m, 0) == WAIT_TIMEOUT) {
+            progress("waiting");
+            fprintf(stderr, "(another picture is being made on the NPU - waiting for it)\n");
+            WaitForSingleObject(m, INFINITE);
+        }
+    }
+    ~NpuTurn() { if (m) { ReleaseMutex(m); CloseHandle(m); } }
+    NpuTurn(const NpuTurn &) = delete;
+    NpuTurn & operator=(const NpuTurn &) = delete;
+};
+
 // run a program in `cwd`, its stderr into `errfile`, its stdout returned; the exit code.
 // With `on_err`, the stderr goes through a pipe instead: every line is handed to on_err and written to `errfile`.
 // With `on_out`, every line of the stdout is handed to on_out as it comes (it is still returned whole in `out`).

@@ -43,6 +43,17 @@ if(EXISTS "${FLUX_QNN_INCLUDE}/QnnInterface.h")
     endif()
 endif()
 
+# 2026-11-28: the A1111-compatible API (flux_api.cpp) - runs flux-make.exe per picture; cpp-httplib + nlohmann from vendor/
+if(TARGET cpp-httplib AND TARGET nlohmann)
+    add_executable(flux-api flux_api.cpp)
+    target_link_libraries(flux-api PRIVATE cpp-httplib nlohmann ${CMAKE_THREAD_LIBS_INIT})
+    target_compile_features(flux-api PRIVATE cxx_std_17)
+    if(WIN32)
+        target_link_libraries(flux-api PRIVATE ws2_32)
+        target_link_options(flux-api PRIVATE "LINKER:/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/utf8.manifest")
+    endif()
+endif()
+
 # 2026-10-02: the window (flux_gui.cpp) - Dear ImGui + DX11, runs flux-make.exe. Nothing of ggml is linked.
 set(FLUX_IMGUI_DIR "" CACHE PATH "Dear ImGui root (needed for the window, pulsex-image)")
 if(WIN32 AND EXISTS "${FLUX_IMGUI_DIR}/imgui.cpp")

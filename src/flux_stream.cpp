@@ -896,7 +896,10 @@ int main(int argc, char ** argv) {
     // transformer 50.0 -> 47.8 s; vs the CPU reference 3.90e-2 -> 4.04e-2, picture 37.78 -> 37.45 dB - the size an
     // independent rounding perturbation of 9.9e-3 gives after diffusion (sqrt(3.90^2 + 0.99^2) = 4.02); on Wan's attention,
     // measured directly, 14 ops is the more exact (1.563e-3 vs 1.623e-3). tools\fa_trunc_flux_1010.py. 0 = ggml's recipe.
-    if (!getenv("GGML_HEXAGON_FA_TRUNC_EXP2")) _putenv_s("GGML_HEXAGON_FA_TRUNC_EXP2", "2");
+    // 2026-10-12: 4 = the same exp2 in FIXED POINT (wan22\htp_patches\patch_fa_exp2_fixp_1012.py; the trq recipe
+    // was bound by the single HVX shift unit). 1024^2 transformer 51.4 -> 49.1 s, latents vs the CPU reference
+    // 4.0425e-2 -> 3.9362e-2 (closer), repeats bit-identical. tools\fa_fxp_flux_1012.py. 2 = the 14-op trq.
+    if (!getenv("GGML_HEXAGON_FA_TRUNC_EXP2")) _putenv_s("GGML_HEXAGON_FA_TRUNC_EXP2", "4");
     fprintf(stderr, "[flux] GGML_HEXAGON_FA_SCALE_EXP2=%s TRUNC_EXP2=%s\n", getenv("GGML_HEXAGON_FA_SCALE_EXP2"),
             getenv("GGML_HEXAGON_FA_TRUNC_EXP2"));
     try {

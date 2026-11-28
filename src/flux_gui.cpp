@@ -49,6 +49,8 @@ static const bool ZIMAGE = true;
 #define APP_CLASS_W L"pulsex_zimage"
 #define APP_ICON    "pulsex-zimage.ico"
 #define MAKE_EXE    "zimage-make.exe"
+#define API_EXE     "zimage-api.exe"             // 11-28: the A1111 API (flux_api.cpp built for Z-Image)
+#define API_PORT    "7861"
 #define CFG_FILE    "zimage.json"
 #define CFG_ENV     "ZIMAGE_CONFIG"
 #define DATA_ENV    "PULSEX_ZIMAGE_DATA"
@@ -67,6 +69,8 @@ static const bool ZIMAGE = false;
 #define APP_CLASS_W L"pulsex_image"
 #define APP_ICON    "pulsex-image.ico"
 #define MAKE_EXE    "flux-make.exe"
+#define API_EXE     "flux-api.exe"               // 11-28: the A1111 API (flux_api.cpp)
+#define API_PORT    "7860"
 #define CFG_FILE    "flux.json"
 #define CFG_ENV     "FLUX_CONFIG"
 #define DATA_ENV    "PULSEX_IMAGE_DATA"
@@ -74,6 +78,7 @@ static const bool ZIMAGE = false;
 #define OUT_FOLDER  "PulseX"
 #define DATA_FOLDER "PulseX Image"               // %LOCALAPPDATA%\PulseX Image: the settings and the history, as before the rename
 #endif
+#define API_PORT_W  L"" API_PORT
 
 // ── small things. The manifest makes the ANSI code page UTF-8, so every narrow string here is UTF-8. ──
 static std::string narrow(const wchar_t * w) {
@@ -534,6 +539,11 @@ struct App {
     bool png = false;                                     // save as PNG (exact, three to four times the size) instead of JPEG
     bool swedish = true;                                  // the Norrland theme: help with Swedish words (flux-make --enrich nouns)
     bool strip_on = false;                                // 10-10: the strip of earlier pictures under the big one, off by default
+    // 11-28: the A1111 API (flux-api.exe / zimage-api.exe) - other programs make pictures here; off by default
+    bool api_on = false;
+    HANDLE api_job = nullptr, api_proc = nullptr;
+    std::string api_msg;                                  // what the API line under the checkbox says
+    double api_t0 = 0;
     // 10-11 (picture to picture was there but not clear - e.g. one picture changed step by step into a fairy tale;
     // better in the right panel): 1 = picture to picture - the right panel shows Before (refs[0]) and After
     // (the picture made) side by side, the shape follows the Before picture, "Continue from After" chains the steps
@@ -675,6 +685,7 @@ struct App {
             else if (k == "swedish") swedish = atoi(v.c_str()) != 0;
             else if (k == "png") png = atoi(v.c_str()) != 0;
             else if (k == "strip") strip_on = atoi(v.c_str()) != 0;
+            else if (k == "api") api_on = atoi(v.c_str()) != 0;
             else if (k == "p2p") p2p = atoi(v.c_str()) != 0 ? 1 : 0;
             else if (k == "prompt") snprintf(prompt, sizeof prompt, "%s", v.c_str());
             else if (k.compare(0, 5, "time ") == 0) measured[k.substr(5)] = atof(v.c_str());
@@ -687,7 +698,7 @@ struct App {
         if (test_run) return;
         std::string s ="lang=" + std::to_string(g_lang) + "\nmodel=" + model + "\nsize=" + std::to_string(size().w) + "x" + std::to_string(size().h) +
                         "\nupx=" + std::to_string(up) + "\nsteps=" + std::to_string(steps) + "\nseed=" + std::to_string(seed) + "\nrandom=" + std::to_string(random_seed ? 1 : 0) + "\nswedish=" + std::to_string(swedish ? 1 : 0) + "\npng=" + std::to_string(png ? 1 : 0) +
-                        "\nstrip=" + std::to_string(strip_on ? 1 : 0) + "\np2p=" + std::to_string(p2p) + "\nprompt=" + esc(prompt) + "\n";
+                        "\nstrip=" + std::to_string(strip_on ? 1 : 0) + "\np2p=" + std::to_string(p2p) + "\napi=" + std::to_string(api_on ? 1 : 0) + "\nprompt=" + esc(prompt) + "\n";
         for (const auto & kv : measured) { char b[32]; snprintf(b, sizeof b, "%.1f", kv.second); s += "time " + kv.first + "=" + b + "\n"; }
         write_all(settings_file(), s);
     }
@@ -759,6 +770,52 @@ struct App {
     int up_for(int factor) const { const int m = (std::min)(size().w, size().h); return has_up && factor && m >= 512 && m * factor <= 2048 ? m * factor : 0; }
     int up_now() const { return up_for(up); }
 
+    // 11-28: the A1111 API. API_EXE beside MAKE_EXE, this PC only (127.0.0.1:API_PORT); in a job object that dies
+    // with the window. A picture the API has started breaks away from the job and finishes (the NPU is never killed).
+    std::string api_log() const { return data_dir + "\\" + std::string(API_EXE).substr(0, strlen(API_EXE) - 4) + ".log"; }
+    void api_start() {
+        if (api_proc) return;
+        const std::string exe = bin + "\\" API_EXE;
+        if (!file_exists(exe)) { api_msg = tr(API_EXE " saknas bredvid " MAKE_EXE ".", API_EXE " is missing beside " MAKE_EXE "."); return; }
+        SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+        HANDLE lf = CreateFileW(to_w(api_log()).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        api_job = CreateJobObjectW(nullptr, nullptr);
+        if (api_job) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            SetInformationJobObject(api_job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+        }
+        std::wstring cmd = L"\"" + to_w(exe) + L"\" --port " API_PORT_W L" --config \"" + to_w(cfg) + L"\"";
+        STARTUPINFOW si{ sizeof si };
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = lf; si.hStdError = lf; si.hStdInput = nullptr;
+        PROCESS_INFORMATION pi{};
+        const BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, to_w(bin).c_str(), &si, &pi);
+        if (lf != INVALID_HANDLE_VALUE) CloseHandle(lf);
+        if (!ok) { api_msg = tr("API:t kunde inte startas.", "The API could not be started."); if (api_job) { CloseHandle(api_job); api_job = nullptr; } return; }
+        if (api_job) AssignProcessToJobObject(api_job, pi.hProcess);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        api_proc = pi.hProcess;
+        api_t0 = now_s();
+        api_msg = "http://127.0.0.1:" API_PORT;
+    }
+    void api_stop() {
+        if (api_job) { CloseHandle(api_job); api_job = nullptr; }     // kill on close
+        if (api_proc) { WaitForSingleObject(api_proc, 3000); CloseHandle(api_proc); api_proc = nullptr; }
+        api_msg.clear();
+    }
+    // the API gone by itself (the port taken, the settings file wrong): its own last line says why
+    void api_check() {
+        if (!api_proc || WaitForSingleObject(api_proc, 0) != WAIT_OBJECT_0) return;
+        std::string t = read_all(api_log());
+        while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+        const size_t nl = t.find_last_of('\n');
+        api_stop();
+        api_on = false;
+        api_msg = tr("API:t stannade: ", "The API stopped: ") + (nl == std::string::npos ? t : t.substr(nl + 1));
+    }
+
     // another picture / video / language engine on the NPU right now? Its name, or "".
     static std::string npu_busy() {
         std::string hit;
@@ -770,7 +827,7 @@ struct App {
                 std::string n = narrow(pe.szExeFile);
                 for (char & c : n) c = (char) tolower((unsigned char) c);
                 for (const char * k : { "flux-make", "flux-stream", "flux-encode", "flux-vae", "flux-qnn", "zimage", "ltx", "llama-server", "test-backend-ops" })
-                    if (n.compare(0, strlen(k), k) == 0) hit = n;
+                    if (n.compare(0, strlen(k), k) == 0 && n.find("-api.") == std::string::npos) hit = n;      // 11-28: flux-api / zimage-api are not on the NPU themselves
             } while (hit.empty() && Process32NextW(s, &pe));
         CloseHandle(s);
         return hit;
@@ -910,6 +967,7 @@ struct App {
         char b[96];
         if (stage == "addtext") { what = tr("Skriver texten …", "Writing the text …"); return (float) (std::min)(0.95, el / 1.0); }
         if (!job.enlarge_src.empty()) { what = tr("Förstorar …", "Enlarging …"); return (float) (std::min)(0.95, (now_s() - t0) / 2.0); }
+        if (stage == "waiting") { what = tr("Väntar – en annan bild görs på NPU:n …", "Waiting – another picture is being made on the NPU …"); return 0.0f; }
         if (stage == "text") what = tr("Läser beskrivningen …", "Reading the description …");
         else if (stage == "reference") { before = e_text; cur = e_ref; what = tr("Tittar på din bild …", "Looking at your picture …"); }
         else if (stage == "step") {
@@ -1185,6 +1243,17 @@ static void draw_left(App & a, HWND hWnd) {
         label(ZIMAGE ? tr("Antal steg (4 är det vanliga)", "Number of steps (4 is the usual)") : tr("Antal steg (4 är modellens eget val)", "Number of steps (4 is the model's own choice)"));
         ImGui::SetNextItemWidth(px(170));
         ImGui::SliderInt("##steps", &a.steps, 2, 8);
+        {                                                   // 11-28: the A1111 API
+            ImGui::EndDisabled();                           // (not greyed out while a picture is made)
+            if (ImGui::Checkbox(tr("Låt andra program göra bilder här (A1111-API)", "Let other programs make pictures here (A1111 API)"), &a.api_on)) {
+                if (a.api_on) a.api_start(); else a.api_stop();
+                a.settings_save();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Program som kan använda AUTOMATIC1111 (t.ex. Open WebUI, SillyTavern) gör bilder med NPU:n via\nhttp://127.0.0.1:" API_PORT ". Bara den här datorn når det. En bild i taget; fönstret och API:t turas om.",
+                                                                 "Programs that can use AUTOMATIC1111 (e.g. Open WebUI, SillyTavern) make pictures with the NPU at\nhttp://127.0.0.1:" API_PORT ". Only this PC can reach it. One picture at a time; the window and the API take turns."));
+            if (!a.api_msg.empty()) hint(a.api_msg.c_str(), a.api_proc ? C_DIM : C_WARN);
+            ImGui::BeginDisabled(a.running);
+        }
     }
     end_card();
 
@@ -1825,6 +1894,7 @@ int main(int argc, char ** argv) {
     g_lang = 1;                                            // English first; Swedish is one click away
     app.find_things();
     app.settings_load();
+    if (app.api_on && shot.empty() && demo.empty()) app.api_start();     // 11-28: the A1111 API, as it was left
     if (lang_arg >= 0) g_lang = lang_arg;
     if (demo_p2p) app.p2p = 1;
     app.find_things();                                     // again: the messages in the chosen language
@@ -1857,6 +1927,7 @@ int main(int argc, char ** argv) {
         if (GetForegroundWindow() != hWnd && shot.empty()) Sleep(30);
         if (g_new_dpi) { g_scale = g_new_dpi / 96.0f; g_new_dpi = 0; apply_style(); }
         app.pump();
+        app.api_check();
         living.pump();
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
@@ -1929,6 +2000,7 @@ int main(int argc, char ** argv) {
         if (quit_asked && !app.running && !living.running) done = true;
     }
     app.settings_save();
+    app.api_stop();
     app.loader.shutdown();
     if (app.th.joinable()) app.th.join();
     if (living.th.joinable()) living.th.join();

@@ -27,6 +27,8 @@ about 0.15 Wh per picture for the whole computer. It runs **FLUX.2 [klein] 9B** 
   höstfjället" gives reindeer. English always works.
 - Pictures are saved as JPEG (quality 95) or PNG in `Pictures\PulseX`, never over an existing file, and the window
   remembers the description behind each one.
+- **Other programs can use it** (off unless you switch it on): an AUTOMATIC1111-compatible API on this PC, so programs
+  such as Open WebUI or SillyTavern make their pictures on the NPU. See [Other programs](#other-programs-the-a1111-api).
 
 ## Measured
 
@@ -103,7 +105,8 @@ Closing the window while a picture is being made waits for the picture: an engin
 
 ## The command line
 
-The window runs `flux-make.exe`, which you can use directly (from the `bin` folder):
+The window runs `flux-make.exe`, which you can use directly (from the `bin` folder; for the API see
+[Other programs](#other-programs-the-a1111-api)):
 
 ```
 flux-make "a red fox in a snowy forest at dawn" [--size 512|WxH] [--seed N] [--steps 4] [--model q4|q8]
@@ -120,6 +123,38 @@ compiled NPU graph (`quicksrnetlarge_512x512_ctx_qnn.bin`, for a 512 x 512 input
 overlapping tiles that cross-fade). Qualcomm releases the model under the BSD 3-Clause License; the compiled file
 comes with the models from Hugging Face (`models\sr-qnn\`, with its license text). Without it the window simply
 does not offer enlarging.
+
+## Other programs: the A1111 API
+
+Programs that can talk to AUTOMATIC1111's web API make their pictures with PulseX Image. In the window: *More
+settings*, **Let other programs make pictures here (A1111 API)**. It is off until you switch it on; the window
+remembers the choice, starts `flux-api.exe` with itself and stops it when it closes. In the other program, set the
+AUTOMATIC1111 address to `http://127.0.0.1:7860`. By hand (from the `bin` folder):
+
+```
+flux-api [--port 7860] [--model q8|q4] [--listen] [--cors <origin>]
+```
+
+It answers on this PC only (`127.0.0.1`). `--listen` opens it to your network and `--cors` to web pages in a browser;
+both are off unless you add them, and neither has a password - use them only on a network you trust.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /sdapi/v1/txt2img` | prompt, width / height, seed (-1 = random), steps, batch_size x n_iter, enable_hr + hr_scale (enlarging) |
+| `POST /sdapi/v1/img2img` | the same + `init_images` (up to four): FLUX.2 [klein] changes the picture with them as reference pictures |
+| `GET /sdapi/v1/progress` | how far the running request is, its step and the time left |
+| `POST /sdapi/v1/interrupt` | the picture in progress finishes, the rest of a batch is skipped |
+| `GET/POST /sdapi/v1/options`, `GET /sdapi/v1/sd-models` | Best (Q8) or Faster (Q4); also per request in `override_settings` |
+
+Each picture is one `flux-make.exe` run, so the API makes the window's pictures: the same description and seed give
+the same pixels. The PNG carries AUTOMATIC1111's `parameters` text. What FLUX.2 [klein] does differently is said in the
+answer (`info`, under `Notes`) rather than hidden: there is no negative prompt and no CFG; it is made for 4 steps (a
+request for more than 8 gets 4 - many programs send 20); only the shapes listed above can be made, so the nearest is
+taken (by shape first, then size: 1000 x 640 gives 768 x 512) and named.
+
+One picture is made on the NPU at a time. When the window and the API want a picture at once, the second waits for the
+first ("Waiting – another picture is being made on the NPU"). Closing the window during an API picture lets that
+picture finish.
 
 ## How it works
 
@@ -144,7 +179,8 @@ The engines are built on [llama.cpp / ggml](https://github.com/ggml-org/llama.cp
 
 The binaries in `bin\` are prebuilt. The sources in `src\` build inside the PulseX fork of ggml-hexagon (as
 `examples/flux_dit`, with `-DFLUX_QNN_INCLUDE=<QAIRT SDK>/include/QNN` for `flux-make` and
-`-DFLUX_IMGUI_DIR=<Dear ImGui>` for the window). The fork itself is not in this repository.
+`-DFLUX_IMGUI_DIR=<Dear ImGui>` for the window; `flux-api` uses the fork's `vendor/cpp-httplib` and `vendor/nlohmann`).
+The fork itself is not in this repository.
 
 ## License
 
